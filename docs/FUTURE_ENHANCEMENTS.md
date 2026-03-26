@@ -110,3 +110,25 @@ Decided during design brainstorming (2026-03-25). These are validated ideas to i
 **How:** Use Discord webhook API with embedded message format. Borrow from the discord-cc-bridge project patterns.
 
 **When:** When monitoring from phone/Discord is preferred over ntfy.
+
+---
+
+## Enhancement 11: Cross-Repo Knowledge Sharing via Repo Profiles
+
+**What:** A shared knowledge file (`~/.taisho/repo-profiles.json`) where the skill records per-repo facts (test framework, language, build tool, common patterns) so it doesn't re-discover them each session.
+
+**How:** Skill reads profiles during ORIENT, writes new discoveries during REPORT.
+
+**When:** When the same repos are being worked on repeatedly and startup time matters.
+
+---
+
+## Enhancement 12: GitHub Issue Scanning in Taisho SCAN Phase
+
+**What:** Have Taisho run `gh issue list` and `gh repo list --json` during SCAN to provide issue counts and metadata for smarter cross-repo ranking.
+
+**Why:** Currently Taisho only knows about repo existence and timestamps. With issue data, it could prioritize repos with many open issues over repos with none.
+
+**How:** Add GitHub API calls to SCAN phase. Pass issue summary to skill via `.taisho-hint.json` (combines with Enhancement 1).
+
+**When:** When rule-based ranking (round-robin + priority overrides) isn't producing good enough dispatch decisions.

@@ -48,7 +48,7 @@ Taisho is a lightweight Python dispatcher that scans all of Jesse's repos, ranks
 
 **Taisho's job (lightweight, mostly rule-based):**
 - Auto-discover repos in `~/Projects/` (any dir with `.git/`)
-- Match with GitHub repos for metadata
+- Scan discovers local repos; GitHub interaction is left to the skill
 - Apply config: blocklist, priority overrides
 - Rank repos: interrupted work first, then never-worked, then oldest round-robin
 - Spawn up to N concurrent CC sessions (default 8)
@@ -73,9 +73,9 @@ Taisho is a lightweight Python dispatcher that scans all of Jesse's repos, ranks
 while True:
     1. SCAN
        - Auto-discover repos in ~/Projects/ (any dir with .git/)
-       - Match against GitHub (gh repo list --json) for issue data
-       - Apply config: skip blocklisted repos, respect priority overrides
-       - Check each repo for: has .taisho-result.json? last worked timestamp?
+              - Apply config: skip blocklisted repos (always includes "taisho" itself),
+         respect priority overrides
+       - Check each repo for: last worked timestamp from state.json
 
     2. RANK
        - Priority 1: Repos with interrupted work (queue.json)
@@ -86,17 +86,23 @@ while True:
 
     3. DISPATCH
        - For each selected repo, spawn:
-         claude --print --dir /path/to/repo \
-           --allowedTools "Edit,Write,Bash,..." \
+         claude --print \
+           --permission-mode bypassPermissions \
+           --plugin-dir ~/.claude/plugins/taisho \
            "Use /repo-worker to improve this repository"
+         with cwd=repo_path (subprocess working directory)
        - Track PIDs in active_sessions dict
        - Log: [DISPATCH] RepoName -> pid 12345
 
     4. MONITOR
        - Poll processes (non-blocking, check every 30s)
-       - Detect: normal exit, timeout, token exhaustion (exit code/stderr)
+       - Detect: normal exit (code 0), error exit (code != 0),
+         timeout (session_timeout_minutes exceeded)
+       - Token exhaustion: detect via stderr containing "rate limit"
+         or "token limit" or non-zero exit during active batch
        - On completion: read .taisho-result.json from repo
        - On crash/timeout: log status, add to queue.json for retry
+         (max 3 retries per repo per batch, then mark as "failed")
 
     5. HARVEST
        - Parse .taisho-result.json: {status, tasks_done, score, remaining}
@@ -126,7 +132,8 @@ Installed as a global CC plugin at `~/.claude/plugins/taisho/`.
    - Check language/framework (React? Python? Minecraft mod?)
    - Check for .taisho-result.json from previous run
      -> If found with remaining work, resume that work
-     -> If found and recent (<1hr), skip this repo (just finished)
+     -> Skip check: Taisho handles skip logic via state.json timestamps,
+        not the result file (avoids race conditions with stale files)
 
 2. DISCOVER — Find what needs doing (priority order)
    a. Interrupted work — uncommitted changes, open branches, partial PRs
@@ -163,8 +170,17 @@ Installed as a global CC plugin at `~/.claude/plugins/taisho/`.
      ],
      "commits": ["abc1234", "def5678"],
      "score": 8.2,
-     "duration_minutes": 45
+     "duration_minutes": 45,
+     "skipped_external_issues": ["#15: add lodash dependency (by user123)"]
    }
+```
+
+**Score rubric (self-assessed by skill):**
+- 9-10: All tasks completed, tests pass, no regressions
+- 7-8: Tasks completed with minor issues or partial coverage
+- 5-6: Some tasks completed but significant work remains
+- 3-4: Attempted but mostly unsuccessful
+- 0-2: Crashed or couldn't make progress
 ```
 
 ### Key Behaviors
@@ -216,7 +232,7 @@ Installed as a global CC plugin at `~/.claude/plugins/taisho/`.
 - `scan_dir` — root directory to auto-discover repos (any subdir with `.git/`)
 - `github_user` — used for author filtering on issues/PRs
 - `concurrency` — max simultaneous CC sessions (default 8, tested up to 10-12)
-- `batch_cooldown_minutes` — pause between batches, maps to 5-hour token reset
+- `batch_cooldown_minutes` — cooldown after token limit hit (maps to 5-hour reset). If a batch completes without hitting token limits, the next batch starts immediately.
 - `session_timeout_minutes` — kill a CC session if running too long
 - `blocklist` — repo names to never touch
 - `priority_overrides` — numeric weight, higher = worked on sooner when tied
@@ -267,32 +283,32 @@ timestamp	repo	status	tasks_done	score	duration_min	notes
 2. Taisho reads it, appends to `results.tsv`, updates `state.json`
 3. If status is `partial` or `interrupted`, adds to `queue.json`
 4. `.taisho-result.json` stays in repo (gitignored) so the skill can read it on resume
+5. The skill is responsible for adding `.taisho-result.json` to `.gitignore` if not already present
 
 ## CC Plugin Structure
 
+Follows the standard CC plugin layout (matching `repo-contrib-ready` pattern):
+
 ```
 ~/.claude/plugins/taisho/
-├── plugin.json
+├── .claude-plugin/
+│   └── plugin.json
 └── skills/
     └── repo-worker/
         └── SKILL.md
 ```
 
-**`plugin.json`:**
+**`.claude-plugin/plugin.json`:**
 ```json
 {
   "name": "taisho",
   "version": "0.1.0",
-  "description": "Multi-repo autonomous work skill for Taisho orchestrator",
-  "skills": [
-    {
-      "name": "repo-worker",
-      "path": "skills/repo-worker/SKILL.md",
-      "description": "Autonomously discover and complete work in the current repository"
-    }
-  ]
+  "description": "Multi-repo autonomous work skill for Taisho orchestrator"
 }
 ```
+
+**Loading:** Pass `--plugin-dir ~/.claude/plugins/taisho` when spawning sessions.
+Skills are auto-discovered from the `skills/` directory.
 
 ## Terminal Output
 
@@ -318,14 +334,21 @@ Colored, timestamped output for monitoring in tmux:
 V1 uses `claude --print` directly. The executor interface is designed to be pluggable so Toryo or other tools can be swapped in later.
 
 ```python
-def execute(repo_path: str, timeout: int) -> subprocess.CompletedProcess:
+def execute(repo_path: str, timeout: int) -> subprocess.Popen:
     """Spawn a CC session with /repo-worker for the given repo."""
     return subprocess.Popen(
-        ["claude", "--print", "--dir", repo_path,
+        ["claude", "--print",
+         "--permission-mode", "bypassPermissions",
+         "--plugin-dir", os.path.expanduser("~/.claude/plugins/taisho"),
          "Use /repo-worker to improve this repository"],
+        cwd=repo_path,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE
     )
 ```
+
+**Session log capture:** stdout and stderr from each session are saved to
+`~/Projects/taisho/logs/{repo}-{timestamp}.log` for debugging crashed or
+unexpected sessions.
 
 ## Non-Goals (V1)
 
