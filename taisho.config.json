@@ -11,6 +11,10 @@
     "ai-income-research"
   ],
 
+  "push_mode": "auto",
+  "push_mode_overrides": {
+  },
+
   "priority_overrides": {
     "HunterPath": 10,
     "mineflayer-chatgpt": 8,

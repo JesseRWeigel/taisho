@@ -171,17 +171,25 @@ class Session:
         self.retries = 0
 
 
-def dispatch_session(repo: Path) -> Session:
+def get_push_mode(repo_name: str, config: dict) -> str:
+    overrides = config.get("push_mode_overrides", {})
+    return overrides.get(repo_name, config.get("push_mode", "local"))
+
+
+def dispatch_session(repo: Path, config: dict) -> Session:
     timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     log_path = SCRIPT_DIR / "logs" / f"{repo.name}-{timestamp}.log"
 
     log_file = open(log_path, "w")
 
+    push_mode = get_push_mode(repo.name, config)
+    prompt = f"PUSH_MODE={push_mode}\n\nUse /repo-worker to improve this repository"
+
     cmd = [
         "claude", "--print",
         "--permission-mode", "bypassPermissions",
         "--plugin-dir", str(PLUGIN_DIR),
-        "Use /repo-worker to improve this repository",
+        prompt,
     ]
 
     process = subprocess.Popen(
@@ -378,7 +386,7 @@ def run_batch(config: dict) -> bool:
     # Dispatch all sessions
     sessions: list[Session] = []
     for repo in selected:
-        sessions.append(dispatch_session(repo))
+        sessions.append(dispatch_session(repo, config))
 
     # Monitor until all complete
     token_limit_hit = False
