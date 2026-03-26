@@ -1,0 +1,29 @@
+{
+  "scan_dir": "~/Projects",
+  "github_user": "JesseRWeigel",
+  "concurrency": 8,
+  "batch_cooldown_minutes": 300,
+  "session_timeout_minutes": 120,
+
+  "blocklist": [
+    "taisho",
+    "mission-control",
+    "ai-income-research"
+  ],
+
+  "priority_overrides": {
+    "HunterPath": 10,
+    "mineflayer-chatgpt": 8,
+    "idle-abyss": 5
+  },
+
+  "notifications": {
+    "provider": "ntfy",
+    "topic": "taisho-dispatch",
+    "events": ["batch_complete", "crash", "token_limit"]
+  },
+
+  "results_file": "results.tsv",
+  "queue_file": "queue.json",
+  "state_file": "state.json"
+}

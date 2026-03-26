@@ -1,0 +1,7 @@
+results.tsv
+state.json
+queue.json
+logs/
+__pycache__/
+*.pyc
+.taisho-result.json
